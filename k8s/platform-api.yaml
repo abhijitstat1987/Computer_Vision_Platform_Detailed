@@ -1,0 +1,88 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: platform-api
+  namespace: visionnxt
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: platform-api
+  template:
+    metadata:
+      labels:
+        app: platform-api
+    spec:
+      containers:
+      - name: platform-api
+        image: visionnxt/platform-api:latest
+        ports:
+        - containerPort: 3001
+        envFrom:
+        - secretRef:
+            name: visionnxt-secrets
+        - configMapRef:
+            name: visionnxt-config
+        volumeMounts:
+        - name: nas-storage
+          mountPath: /mnt/nas
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "2"
+        livenessProbe:
+          httpGet:
+            path: /api/ping
+            port: 3001
+          initialDelaySeconds: 20
+          periodSeconds: 15
+        readinessProbe:
+          httpGet:
+            path: /api/ping
+            port: 3001
+          initialDelaySeconds: 10
+          periodSeconds: 5
+      volumes:
+      - name: nas-storage
+        persistentVolumeClaim:
+          claimName: nas-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: platform-api
+  namespace: visionnxt
+spec:
+  selector:
+    app: platform-api
+  ports:
+  - port: 3001
+    targetPort: 3001
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: platform-api-ingress
+  namespace: visionnxt
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+spec:
+  rules:
+  - host: api.visionnxt.bpcl-bina.internal
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: platform-api
+            port:
+              number: 3001

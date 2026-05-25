@@ -1,0 +1,40 @@
+# Node
+node_modules/
+dist/
+.vite-temp/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+*.so
+venv/
+.venv/
+env/
+
+# Dataset / model artefacts
+services/dataset-manager/data/
+services/dataset-manager/runs/
+services/inference-engine/models/*.pt
+services/inference-engine/models/*.onnx
+
+# Secrets / local config
+.env
+*.env.local
+
+# DB files
+*.db
+*.db-shm
+*.db-wal
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Build artefacts
+*.log

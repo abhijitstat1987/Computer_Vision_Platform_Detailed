@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-engine
+  namespace: visionnxt
+spec:
+  replicas: 2                # 2 pods, one per VA server group
+  selector:
+    matchLabels:
+      app: inference-engine
+  template:
+    metadata:
+      labels:
+        app: inference-engine
+    spec:
+      containers:
+      - name: inference-engine
+        image: visionnxt/inference-engine:latest
+        envFrom:
+        - secretRef:
+            name: visionnxt-secrets
+        - configMapRef:
+            name: visionnxt-config
+        env:
+        - name: CUDA_DEVICE
+          value: "cuda:0"
+        - name: WORKER_COUNT
+          value: "4"
+        volumeMounts:
+        - name: models-storage
+          mountPath: /app/models
+        resources:
+          requests:
+            memory: "4Gi"
+            cpu: "2"
+          limits:
+            memory: "16Gi"
+            cpu: "8"
+            nvidia.com/gpu: "1"    # 1 GPU per pod (requires nvidia-device-plugin)
+      volumes:
+      - name: models-storage
+        persistentVolumeClaim:
+          claimName: models-pvc
+      # Tolerate GPU nodes
+      tolerations:
+      - key: "nvidia.com/gpu"
+        operator: "Exists"
+        effect: "NoSchedule"
+      nodeSelector:
+        accelerator: nvidia-gpu

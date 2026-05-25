@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-processor
+  namespace: visionnxt
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: alert-processor
+  template:
+    metadata:
+      labels:
+        app: alert-processor
+    spec:
+      containers:
+      - name: alert-processor
+        image: visionnxt/alert-processor:latest
+        envFrom:
+        - secretRef:
+            name: visionnxt-secrets
+        - configMapRef:
+            name: visionnxt-config
+        volumeMounts:
+        - name: nas-storage
+          mountPath: /mnt/nas
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "2"
+      volumes:
+      - name: nas-storage
+        persistentVolumeClaim:
+          claimName: nas-pvc

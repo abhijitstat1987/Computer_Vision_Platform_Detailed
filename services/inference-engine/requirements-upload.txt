@@ -1,0 +1,19 @@
+# VisionNxt Inference Upload Service — CPU-only requirements
+# Install with: pip install -r requirements-upload.txt
+
+fastapi==0.110.0
+uvicorn[standard]==0.28.0
+python-multipart==0.0.9
+numpy==1.26.4
+pillow==10.2.0
+python-dotenv==1.0.1
+httpx==0.27.0
+requests==2.31.0
+
+# OpenCV (headless = no GUI deps, smaller install)
+opencv-python-headless==4.9.0.80
+
+# YOLOv8 — CPU-only torch is auto-selected if CUDA not present
+# First install torch CPU to avoid pulling CUDA builds:
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+ultralytics==8.1.27

@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stream-ingester
+  namespace: visionnxt
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stream-ingester
+  template:
+    metadata:
+      labels:
+        app: stream-ingester
+    spec:
+      containers:
+      - name: stream-ingester
+        image: visionnxt/stream-ingester:latest
+        envFrom:
+        - secretRef:
+            name: visionnxt-secrets
+        - configMapRef:
+            name: visionnxt-config
+        volumeMounts:
+        - name: nas-storage
+          mountPath: /mnt/nas
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "4"
+      volumes:
+      - name: nas-storage
+        persistentVolumeClaim:
+          claimName: nas-pvc

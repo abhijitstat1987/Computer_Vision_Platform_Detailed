@@ -1,0 +1,207 @@
+version: '3.9'
+
+# ─────────────────────────────────────────────────────────────────────────────
+# VisionNxt DSMS — Development Environment
+# Run: docker-compose up -d
+# First time: docker-compose up -d && docker-compose exec platform-api pnpm db:migrate && pnpm db:seed
+# ─────────────────────────────────────────────────────────────────────────────
+
+networks:
+  visionnxt:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  redis_data:
+  nas_data:
+  models_data:
+
+services:
+
+  # ── DATABASE ─────────────────────────────────────────────────────────────────
+  mysql:
+    image: mysql:8.3
+    container_name: visionnxt-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_secret}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-visionnxt}
+      MYSQL_USER: ${MYSQL_USER:-dsms}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-dsms_secret}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./scripts/mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - visionnxt
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-root_secret}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ── REDIS ─────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7.2-alpine
+    container_name: visionnxt-redis
+    restart: unless-stopped
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - visionnxt
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # ── PLATFORM API ──────────────────────────────────────────────────────────────
+  platform-api:
+    build:
+      context: ./services/platform-api
+      dockerfile: Dockerfile
+    container_name: visionnxt-platform-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: mysql://${MYSQL_USER:-dsms}:${MYSQL_PASSWORD:-dsms_secret}@mysql:3306/${MYSQL_DATABASE:-visionnxt}
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "3001:3001"
+    volumes:
+      - nas_data:/mnt/nas
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - visionnxt
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/api/ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ── STREAM INGESTER ───────────────────────────────────────────────────────────
+  # NOTE (Windows): Webcam passthrough into Docker on Windows requires WSL2 + usbipd.
+  # For local testing on Windows, run tools/webcam_test.py natively instead —
+  # it pushes frames directly into Redis so the rest of the stack works unchanged.
+  # On Linux, uncomment the `devices` block below to share /dev/video0.
+  stream-ingester:
+    build:
+      context: ./services/stream-ingester
+      dockerfile: Dockerfile
+    container_name: visionnxt-stream-ingester
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      PLATFORM_API_URL: http://platform-api:3001
+      NAS_BASE_PATH: /mnt/nas
+    volumes:
+      - nas_data:/mnt/nas
+    # devices:          # Linux only — uncomment to pass webcam into container
+    #   - /dev/video0:/dev/video0
+    depends_on:
+      redis:
+        condition: service_healthy
+      platform-api:
+        condition: service_healthy
+    networks:
+      - visionnxt
+
+  # ── INFERENCE ENGINE ──────────────────────────────────────────────────────────
+  inference-engine:
+    build:
+      context: ./services/inference-engine
+      dockerfile: Dockerfile
+    container_name: visionnxt-inference-engine
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      PLATFORM_API_URL: http://platform-api:3001
+      CUDA_DEVICE: cpu
+      MODELS_PATH: /app/models
+    volumes:
+      - models_data:/app/models
+    depends_on:
+      redis:
+        condition: service_healthy
+      platform-api:
+        condition: service_healthy
+    networks:
+      - visionnxt
+    # GPU support — uncomment on machines with NVIDIA GPU + nvidia-container-toolkit
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # ── ALERT PROCESSOR ───────────────────────────────────────────────────────────
+  alert-processor:
+    build:
+      context: ./services/alert-processor
+      dockerfile: Dockerfile
+    container_name: visionnxt-alert-processor
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: mysql://${MYSQL_USER:-dsms}:${MYSQL_PASSWORD:-dsms_secret}@mysql:3306/${MYSQL_DATABASE:-visionnxt}
+      PLATFORM_API_URL: http://platform-api:3001
+      NAS_BASE_PATH: /mnt/nas
+    volumes:
+      - nas_data:/mnt/nas
+    depends_on:
+      redis:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      platform-api:
+        condition: service_healthy
+    networks:
+      - visionnxt
+
+  # ── WEB FRONTEND ──────────────────────────────────────────────────────────────
+  web-frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: visionnxt-frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: http://localhost:3001
+      VITE_WS_URL: ws://localhost:3001
+    ports:
+      - "5173:80"
+    depends_on:
+      - platform-api
+    networks:
+      - visionnxt
+
+  # ── DEMO TOOLS (development only) ─────────────────────────────────────────────
+  demo-injector:
+    build:
+      context: ./tools
+      dockerfile: Dockerfile
+    container_name: visionnxt-demo-injector
+    restart: "no"
+    environment:
+      REDIS_URL: redis://redis:6379
+    command: python demo_violation_injector.py --rate 2 --cameras 16
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - visionnxt
+    profiles:
+      - demo  # Only start with: docker-compose --profile demo up

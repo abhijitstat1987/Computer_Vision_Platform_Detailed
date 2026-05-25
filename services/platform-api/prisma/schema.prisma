@@ -1,0 +1,432 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ── SITE HIERARCHY ──────────────────────────────────────────────────────────
+
+model Site {
+  id        String    @id @default(uuid())
+  name      String
+  code      String    @unique
+  address   String?   @db.Text
+  timezone  String    @default("Asia/Kolkata")
+  zones     Zone[]
+  projects  Project[]
+  createdAt DateTime  @default(now())
+}
+
+model Zone {
+  id         String      @id @default(uuid())
+  site       Site        @relation(fields: [siteId], references: [id])
+  siteId     String
+  name       String
+  code       String
+  areas      Area[]
+  cameras    Camera[]
+  violations Violation[]
+  createdAt  DateTime    @default(now())
+}
+
+model Area {
+  id        String   @id @default(uuid())
+  zone      Zone     @relation(fields: [zoneId], references: [id])
+  zoneId    String
+  name      String
+  code      String
+  cameras   Camera[]
+  createdAt DateTime @default(now())
+}
+
+// ── CAMERAS ─────────────────────────────────────────────────────────────────
+
+model Camera {
+  id               String         @id @default(uuid())
+  zone             Zone           @relation(fields: [zoneId], references: [id])
+  zoneId           String
+  area             Area?          @relation(fields: [areaId], references: [id])
+  areaId           String?
+  name             String
+  rtspUrl          String         @db.Text
+  rtspUrlSub       String?        @db.Text
+  ipAddress        String
+  make             String?
+  model            String?
+  resolutionW      Int            @default(1920)
+  resolutionH      Int            @default(1080)
+  fps              Int            @default(25)
+  inferFps         Int            @default(10)
+  status           CameraStatus   @default(OFFLINE)
+  lastSeenAt       DateTime?
+  isActive         Boolean        @default(true)
+  fovValidated     Boolean        @default(false)
+  enabledUsecases  Json           @default("[]")
+  vaServerId       String?
+  cameraZones      CameraZone[]
+  violations       Violation[]
+  streamHealth     StreamHealth[]
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+}
+
+enum CameraStatus {
+  ONLINE
+  OFFLINE
+  DEGRADED
+  TAMPERING_DETECTED
+}
+
+model CameraZone {
+  id          String     @id @default(uuid())
+  camera      Camera     @relation(fields: [cameraId], references: [id])
+  cameraId    String
+  name        String
+  usecaseType String
+  polygonJson Json
+  isActive    Boolean    @default(true)
+  alertRule   AlertRule?
+  createdAt   DateTime   @default(now())
+}
+
+// ── VIOLATIONS ──────────────────────────────────────────────────────────────
+
+model Violation {
+  id               String            @id @default(uuid())
+  camera           Camera            @relation(fields: [cameraId], references: [id])
+  cameraId         String
+  zone             Zone?             @relation(fields: [zoneId], references: [id])
+  zoneId           String?
+  usecaseType      String
+  subType          String?
+  severity         Severity          @default(HIGH)
+  confidence       Float
+  detectedAt       DateTime          @default(now())
+  screenshotPath   String?           @db.Text
+  clipPath         String?           @db.Text
+  clipUrl          String?           @db.Text
+  boundingBoxes    Json?
+  frameNumber      Int?
+  status           ViolationStatus   @default(OPEN)
+  acknowledgedBy   String?
+  acknowledgedAt   DateTime?
+  acknowledgeNote  String?           @db.Text
+  contractorAction ContractorAction?
+  notifSent        Boolean           @default(false)
+  notifSentAt      DateTime?
+  cloudSynced      Boolean           @default(false)
+  tags             Json              @default("[]")
+  metadata         Json?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+}
+
+enum Severity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum ViolationStatus {
+  OPEN
+  ACKNOWLEDGED
+  IN_PROGRESS
+  RESOLVED
+  FALSE_POSITIVE
+}
+
+model ContractorAction {
+  id           String     @id @default(uuid())
+  violation    Violation  @relation(fields: [violationId], references: [id])
+  violationId  String     @unique
+  assignedTo   String
+  actionType   ActionType
+  note         String?    @db.Text
+  beforeImgUrl String?    @db.Text
+  afterImgUrl  String?    @db.Text
+  completedAt  DateTime?
+  createdAt    DateTime   @default(now())
+}
+
+enum ActionType {
+  ACCEPT
+  REJECT
+  DEFER
+  ESCALATE
+}
+
+// ── USERS ───────────────────────────────────────────────────────────────────
+
+model User {
+  id               String           @id @default(uuid())
+  email            String           @unique
+  name             String
+  phone            String?
+  passwordHash     String           @db.Text
+  role             UserRole
+  department       String?
+  isActive         Boolean          @default(true)
+  twoFactorEnabled Boolean          @default(false)
+  twoFactorSecret  String?
+  lastLoginAt      DateTime?
+  permissions      UserPermission[]
+  sessions         UserSession[]
+  notifications    UserNotifPref?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+}
+
+enum UserRole {
+  ADMIN
+  HSE_MANAGER
+  SUPERVISOR
+  OPERATOR
+  CONTRACTOR
+  VIEWER
+}
+
+model UserPermission {
+  id       String  @id @default(uuid())
+  user     User    @relation(fields: [userId], references: [id])
+  userId   String
+  resource String
+  action   String
+  zoneId   String?
+}
+
+model UserSession {
+  id         String   @id @default(uuid())
+  user       User     @relation(fields: [userId], references: [id])
+  userId     String
+  token      String   @unique @db.VarChar(512)
+  deviceInfo String?
+  ipAddress  String?
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+}
+
+// ── ALERT RULES ─────────────────────────────────────────────────────────────
+
+model AlertRule {
+  id             String      @id @default(uuid())
+  cameraZone     CameraZone? @relation(fields: [cameraZoneId], references: [id])
+  cameraZoneId   String?     @unique
+  usecaseType    String
+  isGlobal       Boolean     @default(false)
+  confidenceMin  Float       @default(0.7)
+  cooldownSecs   Int         @default(30)
+  maxAlertsPerHr Int         @default(10)
+  schedule       Json?
+  notifyRoles    Json        @default("[]")
+  notifyEmails   Json        @default("[]")
+  notifyPhones   Json        @default("[]")
+  severity       Severity    @default(HIGH)
+  isActive       Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+}
+
+// ── INFRASTRUCTURE ──────────────────────────────────────────────────────────
+
+model VAServer {
+  id            String     @id @default(uuid())
+  name          String
+  ipAddress     String     @unique
+  gpuCount      Int
+  gpuModel      String
+  totalVramGB   Float
+  status        String     @default("offline")
+  lastHeartbeat DateTime?
+  metrics       VAMetric[]
+  createdAt     DateTime   @default(now())
+}
+
+model VAMetric {
+  id            String   @id @default(uuid())
+  server        VAServer @relation(fields: [serverId], references: [id])
+  serverId      String
+  recordedAt    DateTime @default(now())
+  cpuPct        Float
+  ramPct        Float
+  gpuPct        Float
+  gpuVramPct    Float
+  diskPct       Float
+  tempCelsius   Float
+  camerasActive Int
+  fps           Float
+}
+
+model StreamHealth {
+  id            String   @id @default(uuid())
+  camera        Camera   @relation(fields: [cameraId], references: [id])
+  cameraId      String
+  recordedAt    DateTime @default(now())
+  isConnected   Boolean
+  fps           Float
+  latencyMs     Int
+  droppedFrames Int      @default(0)
+  bitrateMbps   Float?
+}
+
+// ── AI MODELS ───────────────────────────────────────────────────────────────
+
+model AIModel {
+  id          String      @id @default(uuid())
+  usecaseType String
+  subType     String?
+  version     String
+  fileName    String
+  filePath    String      @db.Text
+  fileSizeMB  Float
+  framework   String      @default("yolov8")
+  inputSize   Int         @default(640)
+  numClasses  Int
+  classNames  Json        @default("[]")
+  mapAt50     Float?
+  precision   Float?
+  recall      Float?
+  f1Score     Float?
+  fps         Float?
+  status      ModelStatus @default(STAGING)
+  deployedAt  DateTime?
+  deployedBy  String?
+  notes       String?     @db.Text
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+}
+
+enum ModelStatus {
+  STAGING
+  DEPLOYED
+  DEPRECATED
+}
+
+// ── REPORTS ─────────────────────────────────────────────────────────────────
+
+model Report {
+  id          String   @id @default(uuid())
+  name        String
+  generatedBy String
+  reportType  String
+  filters     Json
+  fileUrl     String?  @db.Text
+  rowCount    Int
+  generatedAt DateTime @default(now())
+}
+
+// ── NOTIFICATIONS ────────────────────────────────────────────────────────────
+
+model UserNotifPref {
+  id            String  @id @default(uuid())
+  user          User    @relation(fields: [userId], references: [id])
+  userId        String  @unique
+  emailEnabled  Boolean @default(true)
+  smsEnabled    Boolean @default(false)
+  inAppEnabled  Boolean @default(true)
+  criticalOnly  Boolean @default(false)
+  dailyDigest   Boolean @default(true)
+  digestTime    String  @default("08:00")
+  mutedUsecases Json    @default("[]")
+  mutedZones    Json    @default("[]")
+}
+
+model NotificationLog {
+  id          String   @id @default(uuid())
+  violationId String?
+  channel     String
+  recipient   String
+  subject     String?
+  status      String
+  sentAt      DateTime @default(now())
+  errorMsg    String?  @db.Text
+}
+
+// ── USECASE STUDIO ──────────────────────────────────────────────────────────
+
+model UsecaseTemplate {
+  id           String            @id @default(uuid())
+  name         String
+  type         String            @unique
+  description  String?           @db.Text
+  subTypes     Json              @default("[]")
+  defaultConf  Float             @default(0.7)
+  alertLatency Int
+  minAccuracy  Float
+  modelClass   String
+  icon         String?
+  color        String?
+  isActive     Boolean           @default(true)
+  instances    UsecaseInstance[]
+  createdAt    DateTime          @default(now())
+}
+
+model UsecaseInstance {
+  id           String          @id @default(uuid())
+  template     UsecaseTemplate @relation(fields: [templateId], references: [id])
+  templateId   String
+  cameraId     String
+  zoneId       String?
+  enabled      Boolean         @default(true)
+  confidence   Float           @default(0.7)
+  customConfig Json?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+}
+
+// ── SYSTEM TOPOLOGY ─────────────────────────────────────────────────────────
+
+model TopologyNode {
+  id        String   @id @default(uuid())
+  nodeType  String
+  label     String
+  ipAddress String?
+  status    String   @default("unknown")
+  metadata  Json?
+  posX      Float?
+  posY      Float?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model TopologyEdge {
+  id        String   @id @default(uuid())
+  sourceId  String
+  targetId  String
+  edgeType  String
+  label     String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+}
+
+// ── PROJECT MANAGEMENT ───────────────────────────────────────────────────────
+
+model Project {
+  id          String      @id @default(uuid())
+  site        Site        @relation(fields: [siteId], references: [id])
+  siteId      String
+  name        String
+  description String?     @db.Text
+  status      String      @default("active")
+  startDate   DateTime?
+  endDate     DateTime?
+  owner       String?
+  milestones  Milestone[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+}
+
+model Milestone {
+  id          String    @id @default(uuid())
+  project     Project   @relation(fields: [projectId], references: [id])
+  projectId   String
+  title       String
+  description String?   @db.Text
+  dueDate     DateTime?
+  status      String    @default("pending")
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+}
